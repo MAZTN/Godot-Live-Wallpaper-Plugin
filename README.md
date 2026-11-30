@@ -19,7 +19,11 @@ Everything stays inside the editor. Zero runtime code, zero autoloads, and nothi
 - **Any image as your wallpaper**: Point it at a picture anywhere on your drive (`res://` not required).
 - **See-through panels**: Make Scene Tree, FileSystem, Inspector, Output, the top bar, and the Game view see-through, each one optional, with one slider to control how solid they feel.
 - **Script editor backdrop**: Use your wallpaper behind your code, pick a solid color, or stick to the default theme. The script list and its filter box have their own see-through slider too.
-- **Motion & shaders**: Run still images, sprite sheets, or bundled shader presets (including a Hollow Knight–inspired cavern) at 6–60 FPS, pausing automatically when you tab out of the editor.
+- **Motion & shaders**: Run still images, sprite sheets, or bundled shader presets (aurora, flowing gradient, starfield, synthwave) at 6–60 FPS, pausing automatically when you tab out of the editor.
+- **Dim & fit**: Darken a bright picture until your code reads cleanly, and choose whether it covers, fits, stretches, tiles or centers.
+- **One-click looks**: **Subtle**, **Balanced** and **Full see-through** set the solidity and the panels together, and **Reset everything** puts it all back.
+- **Recent wallpapers**: The last five pictures you picked, one click away beside **Browse...**.
+- **Quick access**: A toolbar button and two **Project → Tools** entries flip panels and pause motion without opening the tab.
 - **Custom `.gdshader` files**: Load your own shader and edit it live. Changes show up without restarting anything.
 - **Update checker**: Lets you know when a newer version is out and can pull it in for you.
 
@@ -42,7 +46,19 @@ The tab is laid out as a stack of cards from top to bottom.
 
 ### Wallpaper
 
-Hit **Browse...** to pick a file, or type a path and press Enter. Both full disk paths (`C:/Pictures/forest.jpg`) and `res://` paths work. Supports PNG, JPG, WebP, BMP, TGA, SVG, EXR, and HDR. **Use the bundled wallpaper** brings back the default image that ships with the plugin.
+Hit **Browse...** to pick a file, or type a path and press Enter. Both full disk paths (`C:/Pictures/forest.jpg`) and `res://` paths work. Supports PNG, JPG, WebP, BMP, TGA, SVG, EXR, and HDR. **Use the bundled wallpaper** brings back the default image that ships with the plugin, and **Recent...** lists the last five pictures you chose.
+
+**Fit** decides how a picture fills the window:
+
+| Fit | What it does |
+| --- | --- |
+| **Cover** | Fills the window and crops the overflow. The default. |
+| **Contain** | Shows the whole picture, with space around it. |
+| **Stretch** | Squashes or stretches it to the window shape. |
+| **Tile** | Repeats it across the window. |
+| **Center** | Draws it at its own size, in the middle. |
+
+**Dim** puts a black layer over the wallpaper (0–100%) without touching the original file. It is the quick fix when a bright photo makes editor text hard to read. Fit and Dim apply to pictures; sprite sheets and shaders always cover the window.
 
 ### Movement
 
@@ -65,7 +81,10 @@ Built-in shader presets: **Aurora**, **Flowing gradient**, **Starfield**, and **
 - FileSystem
 - Inspector
 - Output
-- Top bar and Game view (also covers scene tabs and the top menu row)
+- Top bar and scene tabs (also covers the top menu row)
+- Game view
+
+**Looks** does the whole arrangement in one click: **Subtle** (85%, Output only), **Balanced** (65%, every panel) or **Full see-through** (30%, every panel plus the script editor).
 
 Uncheck anything you want to keep solid. Flipping the main switch off brings back the editor's normal panels right away without wiping your wallpaper choice.
 
@@ -76,6 +95,12 @@ Uncheck anything you want to keep solid. Flipping the main switch off brings bac
 ### Updates
 
 **Check now** queries GitHub for the latest release; **Install update** drops the new files in and prompts you to reload (**Project → Reload Current Project**). It also checks quietly shortly after startup and drops a yellow note in **Output** if you're behind.
+
+### Quick access
+
+- The **🌄 toolbar button** flips panel transparency without opening the tab; its tooltip says which state you are in.
+- **Project → Tools → Live Wallpaper: Toggle see-through** does the same from the menu.
+- **Project → Tools → Live Wallpaper: Pause wallpaper** freezes an animated wallpaper and resumes it on the next press.
 
 ### When something looks weird
 
@@ -88,9 +113,12 @@ Everything lives under `godotLiveWallpaper/` in **Editor → Editor Settings**, 
 | Key | Default | What it controls |
 | --- | --- | --- |
 | `wallpaper` | bundled `wallpaper.png` | Path to the active wallpaper file |
+| `fit` | `cover` | How a still picture fills the window |
+| `dim` | `0` | How much the wallpaper is darkened (0–100) |
+| `recent_wallpapers` | empty | The last five pictures you chose |
 | `enabled` | `true` | Master toggle for panel transparency |
 | `opacity` | `65` | Panel solidity (0–100) |
-| `scene_tree`, `filesystem`, `inspector`, `output`, `main_editor` | `true` | Which editor areas get faded |
+| `scene_tree`, `filesystem`, `inspector`, `output`, `top_bar`, `game_view` | `true` | Which editor areas get faded |
 | `script_background` | `0` | `0` wallpaper, `1` solid color, `2` editor default |
 | `script_color` | dark gray | Color used when `script_background` is `1` |
 | `script_list_opacity` | `65` | Solidity of the script list column (0–100) |
@@ -111,13 +139,17 @@ Everything lives under `godotLiveWallpaper/` in **Editor → Editor Settings**, 
 
 **Shader compile error.** Check **Output**. Errors print there along with the line number in your `.gdshader` file.
 
+**The wallpaper is too bright behind code.** Lower **Dim**, or pick a look under *See-through panels*.
+
+**A setting is not what you expected.** **Reset everything** under *When something looks weird* puts every setting back; your pictures are left alone.
+
 **Easing up on GPU/CPU.** Lower **Speed** to 12–24 FPS, keep *Pause while I am not using the editor* checked, and lean toward still images over shaders on integrated graphics.
 
 ### Known Quirks & Limits
 
 - **Video wallpapers (`.ogv`) aren't in yet**: Godot's built-in video playback is limited to Ogg Theora, and files would need to live inside `res://`.
 - **Shaders and sprite sheets cost frame time**: big wallpapers or heavy shaders on integrated/older GPUs can eat a noticeable slice of a frame budget.
-- **Stylebox re-application every 0.4s**: Godot's editor reapplies its own panel styles periodically, so re-fading every 0.4s can cause a tiny flicker when a dock rebuilds on slower hardware.
+- **Stylebox re-application every 0.4s**: Godot's editor reapplies its own panel styles periodically, so re-fading every 0.4s can cause a tiny flicker when a dock rebuilds on slower hardware. The pass pauses while the editor window is unfocused.
 
 ## Roadmap
 

@@ -17,6 +17,11 @@ const PROVIDERS := {
 	"shader": ProviderShader
 }
 
+# The wallpaper is dimmed by a black layer above the provider, so a bright
+# picture can be tamed without editing it. 100% on the slider maps to this
+# alpha, which stays short of a fully black window.
+const MAX_DIM_ALPHA := 0.85
+
 var _provider
 var _content: Control
 var _source: Dictionary = {}
@@ -26,6 +31,8 @@ var _manual_paused := false
 var _pause_on_blur := true
 var _unfocused := false
 var _accumulator := 0.0
+var _shade: ColorRect
+var _dim := 0.0
 
 
 func _ready() -> void:
@@ -93,12 +100,23 @@ func set_source(source: Dictionary) -> bool:
 	_animated = provider.is_animated()
 	_accumulator = 0.0
 	_refresh_pause_state()
+	_ensure_shade()
+	set_dim(float(source.get("dim", _dim)))
 
 	return true
 
 
 func set_fps(fps: int) -> void:
 	_fps = maxi(1, fps)
+
+
+func set_dim(percent: float) -> void:
+	_dim = clampf(percent, 0.0, 100.0)
+	_apply_dim()
+
+
+func get_dim() -> float:
+	return _dim
 
 
 func set_pause_on_blur(enabled: bool) -> void:
@@ -128,6 +146,30 @@ func _create_content() -> Control:
 	add_child(content)
 
 	return content
+
+
+# The dim layer always sits above whatever the provider drew, and outlives
+# provider rebuilds so dimming a new wallpaper keeps the same brightness.
+func _ensure_shade() -> void:
+	if not is_instance_valid(_shade):
+		_shade = ColorRect.new()
+		_shade.name = "DimLayer"
+		_shade.color = Color(0, 0, 0, 0)
+		_shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_shade.focus_mode = Control.FOCUS_NONE
+		_shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		add_child(_shade)
+
+	move_child(_shade, get_child_count() - 1)
+	_apply_dim()
+
+
+func _apply_dim() -> void:
+	if not is_instance_valid(_shade):
+		return
+
+	_shade.color = Color(0, 0, 0, (_dim / 100.0) * MAX_DIM_ALPHA)
+	_shade.visible = _dim > 0.0
 
 
 func _clear_provider() -> void:

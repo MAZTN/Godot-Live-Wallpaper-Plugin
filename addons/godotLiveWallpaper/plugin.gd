@@ -18,7 +18,13 @@ const FONT_FAMILIES := [
 
 # Wallpaper types, in the order of the "Wallpaper type" option button.
 const LIVE_TYPES := ["auto", "image", "sheet", "shader"]
-const SHADER_PRESETS := ["aurora", "flow", "stars", "hollow_knight"]
+const SHADER_PRESETS := ["aurora", "flow", "stars", "synthwave"]
+
+# How a still picture fills the editor, in the order of the "Fit" option button.
+const FIT_MODES := ["cover", "contain", "stretch", "tile", "center"]
+const FIT_LABELS := ["Cover", "Contain", "Stretch", "Tile", "Center"]
+
+const RECENT_LIMIT := 5
 
 const SETTINGS_PREFIX := "godotLiveWallpaper/"
 
@@ -35,6 +41,78 @@ const DOCK_CLASS_BY_TARGET := {
 const SCRIPT_BG_WALLPAPER := 0
 const SCRIPT_BG_CUSTOM := 1
 const SCRIPT_BG_DEFAULT := 2
+
+# One-click looks for the "See-through panels" card.
+const LOOKS := [
+	{
+		"name": "Subtle",
+		"opacity": 85,
+		"script": -1,
+		"tooltip": "Only the Output panel goes see-through.",
+		"targets": {
+			"scene_tree": false,
+			"filesystem": false,
+			"inspector": false,
+			"output": true,
+			"top_bar": false,
+			"game_view": false
+		}
+	},
+	{
+		"name": "Balanced",
+		"opacity": 65,
+		"script": -1,
+		"tooltip": "Every panel goes see-through, the code editor keeps its look.",
+		"targets": {
+			"scene_tree": true,
+			"filesystem": true,
+			"inspector": true,
+			"output": true,
+			"top_bar": true,
+			"game_view": true
+		}
+	},
+	{
+		"name": "Full see-through",
+		"opacity": 30,
+		"script": SCRIPT_BG_WALLPAPER,
+		"tooltip": "Everything goes see-through, including the script editor.",
+		"targets": {
+			"scene_tree": true,
+			"filesystem": true,
+			"inspector": true,
+			"output": true,
+			"top_bar": true,
+			"game_view": true
+		}
+	}
+]
+
+# Every setting this plugin owns, with the value "Reset everything" restores.
+const SETTING_DEFAULTS := {
+	"wallpaper": DEFAULT_WALLPAPER_PATH,
+	"enabled": true,
+	"opacity": 65,
+	"scene_tree": true,
+	"filesystem": true,
+	"inspector": true,
+	"output": true,
+	"top_bar": true,
+	"game_view": true,
+	"script_background": SCRIPT_BG_WALLPAPER,
+	"script_color": Color(0.11, 0.11, 0.13, 1.0),
+	"script_list_opacity": 65,
+	"live_type": "auto",
+	"live_fps": 24,
+	"live_hframes": 1,
+	"live_vframes": 1,
+	"live_pause_on_blur": true,
+	"live_shader_preset": "aurora",
+	"dim": 0,
+	"fit": "cover",
+	"recent_wallpapers": [],
+	"developer_mode": false
+}
 
 # How often the plugin makes sure the editor did not overwrite our styleboxes.
 const REFRESH_INTERVAL := 0.4
@@ -57,6 +135,13 @@ var live_pause_button: Button
 
 var wallpaper_manual_paused := false
 var wallpaper_installed := false
+
+var dim_slider: HSlider
+var dim_label: Label
+var fit_button: OptionButton
+var recent_button: OptionButton
+var quick_toggle: Button
+var editor_unfocused := false
 
 # Root shown by the main screen tab ("📃 Wallpaper").
 var settings_screen: Control
@@ -115,7 +200,9 @@ var top_strips_logged := false
 func _enter_tree() -> void:
 	editor_settings = EditorInterface.get_editor_settings()
 
+	_migrate_target_settings()
 	_install_settings_screen()
+	_install_quick_controls()
 	_install_refresh_timer()
 	_install_update_checker()
 
@@ -123,7 +210,19 @@ func _enter_tree() -> void:
 	call_deferred("_queue_transparency_apply")
 
 
+# Focus notifications reach every node in the editor tree, so this is the
+# cheapest way to rest the refresh pass while the window is in the background.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		editor_unfocused = true
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		editor_unfocused = false
+		# Anything the editor repainted while unfocused is fixed in one pass.
+		_queue_transparency_apply()
+
+
 func _exit_tree() -> void:
+	_remove_quick_controls()
 	_clear_transparency()
 
 	if refresh_timer != null:
@@ -191,6 +290,102 @@ func _make_visible(p_visible: bool) -> void:
 
 	if parent == null or parent.get_class() != "EditorDock":
 		settings_screen.hide()
+
+
+# ---------------------------------------------------------
+# QUICK CONTROLS (toolbar button + Tools menu)
+# ---------------------------------------------------------
+
+func _install_quick_controls() -> void:
+	quick_toggle = Button.new()
+	quick_toggle.name = "LiveWallpaperToggle"
+	quick_toggle.text = "🌄"
+	quick_toggle.toggle_mode = true
+	quick_toggle.focus_mode = Control.FOCUS_NONE
+	quick_toggle.button_pressed = bool(_get_setting("enabled", true))
+	quick_toggle.toggled.connect(_on_quick_toggle_pressed)
+	_update_quick_toggle_tooltip(quick_toggle.button_pressed)
+	add_control_to_container(CONTAINER_TOOLBAR, quick_toggle)
+
+	add_tool_menu_item(
+		"Live Wallpaper: Toggle see-through",
+		_on_tool_menu_toggle
+	)
+	add_tool_menu_item(
+		"Live Wallpaper: Pause wallpaper",
+		_on_tool_menu_pause
+	)
+
+
+func _remove_quick_controls() -> void:
+	if is_instance_valid(quick_toggle):
+		if quick_toggle.get_parent() != null:
+			remove_control_from_container(CONTAINER_TOOLBAR, quick_toggle)
+
+		quick_toggle.queue_free()
+		quick_toggle = null
+
+	remove_tool_menu_item("Live Wallpaper: Toggle see-through")
+	remove_tool_menu_item("Live Wallpaper: Pause wallpaper")
+
+
+func _on_quick_toggle_pressed(pressed: bool) -> void:
+	_set_enabled(pressed)
+
+
+func _on_tool_menu_toggle() -> void:
+	_set_enabled(not bool(_get_setting("enabled", true)))
+
+
+func _on_tool_menu_pause() -> void:
+	_on_pause_toggled(not wallpaper_manual_paused)
+
+
+func _set_enabled(value: bool) -> void:
+	_save_setting("enabled", value)
+
+	if is_instance_valid(enable_check):
+		enable_check.set_pressed_no_signal(value)
+
+	_sync_quick_toggle()
+	_update_transparency_controls_visibility()
+	_queue_transparency_apply()
+
+
+func _sync_quick_toggle() -> void:
+	if not is_instance_valid(quick_toggle):
+		return
+
+	var enabled := bool(_get_setting("enabled", true))
+	quick_toggle.set_pressed_no_signal(enabled)
+	_update_quick_toggle_tooltip(enabled)
+
+
+func _update_quick_toggle_tooltip(enabled: bool) -> void:
+	if not is_instance_valid(quick_toggle):
+		return
+
+	quick_toggle.tooltip_text = (
+		"Live Wallpaper: panels are see-through (click to turn it off)"
+		if enabled
+		else "Live Wallpaper: panels are solid (click to see through them)"
+	)
+
+
+# Older versions had one "main_editor" switch; split it once, keeping the
+# choice the user had already made.
+func _migrate_target_settings() -> void:
+	var old_key := SETTINGS_PREFIX + "main_editor"
+
+	if not editor_settings.has_setting(old_key):
+		return
+
+	if editor_settings.has_setting(SETTINGS_PREFIX + "top_bar"):
+		return
+
+	var previous := bool(editor_settings.get_setting(old_key))
+	_save_setting("top_bar", previous)
+	_save_setting("game_view", previous)
 
 
 # ---------------------------------------------------------
@@ -275,6 +470,10 @@ func _apply_wallpaper_path(path: String) -> void:
 	if is_instance_valid(wallpaper_path_edit):
 		wallpaper_path_edit.text = path
 
+	# The bundled picture is one click away already; the list stays useful.
+	if path != DEFAULT_WALLPAPER_PATH:
+		_add_recent_wallpaper(path)
+
 	# A shader path is unambiguous, so switch the type instead of trying to
 	# read it as an image.
 	if is_shader:
@@ -320,7 +519,9 @@ func _build_wallpaper_source() -> Dictionary:
 		"hframes": maxi(1, int(_get_setting("live_hframes", 1))),
 		"vframes": maxi(1, int(_get_setting("live_vframes", 1))),
 		"fps": maxi(1, int(_get_setting("live_fps", 24))),
-		"preset": str(_get_setting("live_shader_preset", "aurora"))
+		"preset": str(_get_setting("live_shader_preset", "aurora")),
+		"fit": str(_get_setting("fit", "cover")),
+		"dim": float(_get_setting("dim", 0))
 	}
 
 
@@ -363,6 +564,7 @@ func _push_wallpaper_state() -> void:
 		bool(_get_setting("live_pause_on_blur", true))
 	)
 	wallpaper_layer.set_paused(wallpaper_manual_paused)
+	wallpaper_layer.set_dim(float(_get_setting("dim", 0)))
 
 	var texture := _load_wallpaper_texture(_get_wallpaper_path())
 
@@ -437,6 +639,7 @@ func _on_pause_toggled(pressed: bool) -> void:
 	wallpaper_manual_paused = pressed
 
 	if is_instance_valid(live_pause_button):
+		live_pause_button.set_pressed_no_signal(pressed)
 		live_pause_button.text = (
 			"Resume wallpaper" if pressed else "Pause wallpaper"
 		)
@@ -494,6 +697,40 @@ func _install_settings_screen() -> void:
 	settings_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	settings_panel.add_theme_constant_override("separation", 12)
 
+	_build_settings_cards()
+
+	var margin := MarginContainer.new()
+	margin.name = "WallpaperContent"
+	margin.add_theme_constant_override("margin_left", 18)
+	margin.add_theme_constant_override("margin_top", 18)
+	margin.add_theme_constant_override("margin_right", 18)
+	margin.add_theme_constant_override("margin_bottom", 18)
+	margin.add_child(settings_panel)
+
+	var scroll := ScrollContainer.new()
+	scroll.name = "Wallpaper"
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.add_child(margin)
+	scroll.theme = _make_ui_theme(_make_ui_font(400))
+
+	settings_screen = scroll
+
+	_install_settings_tab()
+
+
+# Builds (or rebuilds) every card. A rebuild is what keeps "Reset everything"
+# honest: no widget can keep showing a value the settings no longer hold.
+func _build_settings_cards() -> void:
+	if not is_instance_valid(settings_panel):
+		return
+
+	for child in settings_panel.get_children():
+		settings_panel.remove_child(child)
+		child.queue_free()
+
+	target_checks.clear()
+	last_applied_total = -1
+
 	ui_font_bold = _make_ui_font(700)
 
 	var intro := VBoxContainer.new()
@@ -519,24 +756,6 @@ func _install_settings_screen() -> void:
 	_build_updates_card()
 	_build_troubleshooting_card()
 
-	var margin := MarginContainer.new()
-	margin.name = "WallpaperContent"
-	margin.add_theme_constant_override("margin_left", 18)
-	margin.add_theme_constant_override("margin_top", 18)
-	margin.add_theme_constant_override("margin_right", 18)
-	margin.add_theme_constant_override("margin_bottom", 18)
-	margin.add_child(settings_panel)
-
-	var scroll := ScrollContainer.new()
-	scroll.name = "Wallpaper"
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.add_child(margin)
-	scroll.theme = _make_ui_theme(_make_ui_font(400))
-
-	settings_screen = scroll
-
-	_install_settings_tab()
-
 
 func _build_wallpaper_card() -> void:
 	var card := _add_card(
@@ -550,6 +769,44 @@ func _build_wallpaper_card() -> void:
 	wallpaper_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	wallpaper_preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card.add_child(wallpaper_preview)
+
+	var fit_row := _add_row(card, "Fit")
+
+	fit_button = OptionButton.new()
+
+	for label_text in FIT_LABELS:
+		fit_button.add_item(label_text)
+
+	fit_button.select(
+		maxi(0, FIT_MODES.find(str(_get_setting("fit", "cover"))))
+	)
+	fit_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fit_button.tooltip_text = (
+		"Cover fills the window, contain shows the whole picture, "
+		+ "tile repeats it."
+	)
+	fit_button.item_selected.connect(_on_fit_changed)
+	fit_row.add_child(fit_button)
+
+	var dim_row := _add_row(card, "Dim")
+
+	dim_slider = HSlider.new()
+	dim_slider.min_value = 0
+	dim_slider.max_value = 100
+	dim_slider.step = 1
+	dim_slider.value = float(_get_setting("dim", 0))
+	dim_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dim_slider.tooltip_text = (
+		"Darkens the wallpaper so editor text stays readable."
+	)
+	dim_slider.value_changed.connect(_on_dim_changed)
+	dim_row.add_child(dim_slider)
+
+	dim_label = Label.new()
+	dim_label.custom_minimum_size = Vector2(60, 0)
+	dim_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	dim_row.add_child(dim_label)
+	_update_dim_label(dim_slider.value)
 
 	var path_row := HBoxContainer.new()
 	path_row.add_theme_constant_override("separation", 6)
@@ -569,11 +826,24 @@ func _build_wallpaper_card() -> void:
 	browse_button.pressed.connect(_on_browse_wallpaper_pressed)
 	path_row.add_child(browse_button)
 
+	recent_button = OptionButton.new()
+	recent_button.custom_minimum_size = Vector2(96, 0)
+	recent_button.tooltip_text = "Wallpapers you used before."
+	recent_button.item_selected.connect(_on_recent_wallpaper_selected)
+	path_row.add_child(recent_button)
+	_refresh_recent_button()
+
 	var bundled_button := Button.new()
 	bundled_button.text = "Use the bundled wallpaper"
 	bundled_button.tooltip_text = "Go back to the picture that ships with the plugin."
 	bundled_button.pressed.connect(_on_bundled_wallpaper_pressed)
 	card.add_child(bundled_button)
+
+	card.add_child(
+		_make_hint(
+			"Fit only changes pictures. Sheets and shaders always cover the window."
+		)
+	)
 
 	_update_wallpaper_preview(_load_wallpaper_texture(_get_wallpaper_path()))
 
@@ -634,6 +904,7 @@ func _build_motion_card() -> void:
 	live_shader_preset.add_item("Aurora")
 	live_shader_preset.add_item("Flowing gradient")
 	live_shader_preset.add_item("Starfield")
+	live_shader_preset.add_item("Synthwave")
 	live_shader_preset.select(
 		maxi(
 			0,
@@ -719,12 +990,19 @@ func _build_panels_card() -> void:
 	opacity_row.add_child(opacity_label)
 	_update_opacity_label(opacity_slider.value)
 
+	transparency_box.add_child(_make_section_title("Looks"))
+	transparency_box.add_child(_make_look_row())
+	transparency_box.add_child(
+		_make_hint("One click sets the solidity and the parts below.")
+	)
+
 	transparency_box.add_child(_make_section_title("Parts of the editor"))
 	_add_target_checkbox(transparency_box, "Scene Tree", "scene_tree")
 	_add_target_checkbox(transparency_box, "FileSystem", "filesystem")
 	_add_target_checkbox(transparency_box, "Inspector", "inspector")
 	_add_target_checkbox(transparency_box, "Output", "output")
-	_add_target_checkbox(transparency_box, "Top bar and Game view", "main_editor")
+	_add_target_checkbox(transparency_box, "Top bar and scene tabs", "top_bar")
+	_add_target_checkbox(transparency_box, "Game view", "game_view")
 
 	transparency_box.add_child(
 		_make_hint("Untick anything you would rather keep solid.")
@@ -971,6 +1249,16 @@ func _build_troubleshooting_card() -> void:
 	inspect_button.pressed.connect(_print_stylebox_report)
 	advanced_box.add_child(inspect_button)
 
+	var reset_button := Button.new()
+	reset_button.text = "Reset everything"
+	reset_button.tooltip_text = "Put every setting back to how it started."
+	reset_button.pressed.connect(_on_reset_everything_pressed)
+	card.add_child(reset_button)
+
+	card.add_child(
+		_make_hint("Your pictures stay where they are. Only settings are reset.")
+	)
+
 
 func _add_card(title: String, subtitle: String) -> VBoxContainer:
 	var panel := PanelContainer.new()
@@ -1198,9 +1486,7 @@ func _add_target_checkbox(
 # ---------------------------------------------------------
 
 func _on_enabled_changed(value: bool) -> void:
-	_save_setting("enabled", value)
-	_update_transparency_controls_visibility()
-	_queue_transparency_apply()
+	_set_enabled(value)
 
 
 func _update_transparency_controls_visibility() -> void:
@@ -1220,6 +1506,184 @@ func _on_opacity_changed(value: float) -> void:
 
 func _on_target_changed(value: bool, key: String) -> void:
 	_save_setting(key, value)
+	_queue_transparency_apply()
+
+
+func _on_dim_changed(value: float) -> void:
+	_save_setting("dim", int(round(value)))
+	_update_dim_label(value)
+
+	if is_instance_valid(wallpaper_layer):
+		wallpaper_layer.set_dim(value)
+
+
+func _update_dim_label(value: float) -> void:
+	if is_instance_valid(dim_label):
+		dim_label.text = "%d%%" % int(round(value))
+
+
+func _on_fit_changed(index: int) -> void:
+	_save_setting("fit", FIT_MODES[clampi(index, 0, FIT_MODES.size() - 1)])
+	_apply_wallpaper_source()
+
+
+func _on_recent_wallpaper_selected(index: int) -> void:
+	if not is_instance_valid(recent_button) or index <= 0:
+		return
+
+	var path := str(recent_button.get_item_metadata(index))
+
+	if path.is_empty():
+		return
+
+	# Applying rewrites this very list, so wait until the popup is done with
+	# the selection before touching its items.
+	_apply_wallpaper_path.call_deferred(path)
+
+
+func _add_recent_wallpaper(path: String) -> void:
+	var recent := _recent_wallpapers()
+	recent.erase(path)
+	recent.insert(0, path)
+
+	while recent.size() > RECENT_LIMIT:
+		recent.remove_at(recent.size() - 1)
+
+	_save_setting("recent_wallpapers", PackedStringArray(recent))
+	_refresh_recent_button()
+
+
+func _recent_wallpapers() -> Array[String]:
+	var stored = _get_setting("recent_wallpapers", [])
+	var list: Array[String] = []
+
+	if not (stored is Array or stored is PackedStringArray):
+		return list
+
+	for entry in stored:
+		var path := str(entry)
+
+		if path.is_empty():
+			continue
+
+		list.append(path)
+
+	return list
+
+
+func _refresh_recent_button() -> void:
+	if not is_instance_valid(recent_button):
+		return
+
+	recent_button.clear()
+	recent_button.add_item("Recent...")
+	recent_button.set_item_disabled(0, true)
+
+	for path in _recent_wallpapers():
+		recent_button.add_item(path.get_file())
+		var index := recent_button.item_count - 1
+		recent_button.set_item_metadata(index, path)
+		recent_button.set_item_tooltip(index, path)
+
+	recent_button.select(0)
+	recent_button.disabled = recent_button.item_count <= 1
+
+
+func _make_look_row() -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+
+	for index in LOOKS.size():
+		var look: Dictionary = LOOKS[index]
+		var button := Button.new()
+		button.text = str(look["name"])
+		button.tooltip_text = str(look["tooltip"])
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.pressed.connect(_apply_look.bind(index))
+		row.add_child(button)
+
+	return row
+
+
+func _apply_look(index: int) -> void:
+	if index < 0 or index >= LOOKS.size():
+		return
+
+	var look: Dictionary = LOOKS[index]
+	var targets: Dictionary = look["targets"]
+
+	_save_setting("enabled", true)
+	_save_setting("opacity", float(look["opacity"]))
+
+	for key in targets:
+		_save_setting(str(key), bool(targets[key]))
+
+	if int(look["script"]) >= 0:
+		_save_setting("script_background", int(look["script"]))
+
+	_sync_panel_controls()
+	_queue_transparency_apply()
+
+
+# Pushes the saved values back into the existing widgets without rebuilding
+# them, which is what a look button needs.
+func _sync_panel_controls() -> void:
+	if is_instance_valid(enable_check):
+		enable_check.set_pressed_no_signal(bool(_get_setting("enabled", true)))
+
+	if is_instance_valid(opacity_slider):
+		opacity_slider.set_value_no_signal(float(_get_setting("opacity", 65)))
+		_update_opacity_label(opacity_slider.value)
+
+	for key in target_checks:
+		var check: CheckBox = target_checks[key]
+
+		if is_instance_valid(check):
+			check.set_pressed_no_signal(bool(_get_setting(str(key), true)))
+
+	if is_instance_valid(script_mode_button):
+		script_mode_button.select(
+			int(_get_setting("script_background", SCRIPT_BG_WALLPAPER))
+		)
+
+	_update_script_controls_visibility()
+	_update_transparency_controls_visibility()
+	_sync_quick_toggle()
+
+
+func _on_reset_everything_pressed() -> void:
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "Reset everything"
+	dialog.dialog_text = (
+		"Put every wallpaper, motion and panel setting back to how it started?\n\n"
+		+ "Your pictures are not deleted."
+	)
+	dialog.confirmed.connect(
+		func() -> void:
+			dialog.queue_free()
+			_reset_everything()
+	)
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered()
+
+
+func _reset_everything() -> void:
+	for key in SETTING_DEFAULTS:
+		_save_setting(str(key), SETTING_DEFAULTS[key])
+
+	wallpaper_manual_paused = false
+	top_strips_logged = false
+	toolbar_chain_logged = false
+
+	_build_settings_cards()
+	_sync_quick_toggle()
+
+	if is_instance_valid(wallpaper_layer):
+		_apply_wallpaper_source()
+	else:
+		_install_wallpaper()
+
 	_queue_transparency_apply()
 
 
@@ -1322,6 +1786,11 @@ func _install_refresh_timer() -> void:
 
 func _on_refresh_timeout() -> void:
 	_ensure_wallpaper_layer()
+
+	# An alt-tabbed editor is not repainting anything, so there is nothing to
+	# re-assert and no reason to walk the tree every 0.4 s.
+	if editor_unfocused:
+		return
 
 	if not is_instance_valid(enable_check) or not enable_check.button_pressed:
 		return
@@ -1477,14 +1946,11 @@ func _is_inside_target(path: String, key: String) -> bool:
 		"inspector":
 			return path.contains("/dockslotrightul")
 
-		"main_editor":
-			return (
-				(
-					path.contains("node3deditor")
-					and path.contains("hflowcontainer")
-				)
-				or path.contains("/gameview/")
-			)
+		"top_bar":
+			return path.contains("node3deditor") and path.contains("hflowcontainer")
+
+		"game_view":
+			return path.contains("/gameview/")
 
 	return false
 
@@ -1532,7 +1998,7 @@ func _should_modify_control(control: Control) -> bool:
 	# Main Editor toolbar.
 	if (
 		c_name == "PanelContainer"
-		and _is_inside_target(path, "main_editor")
+		and _is_inside_target(path, "top_bar")
 	):
 		return true
 
@@ -1540,7 +2006,7 @@ func _should_modify_control(control: Control) -> bool:
 	if (
 		c_name == "Panel"
 		and path.contains("/gameview/")
-		and _is_inside_target(path, "main_editor")
+		and _is_inside_target(path, "game_view")
 	):
 		return true
 
@@ -1681,36 +2147,47 @@ func _is_bottom_panel(control: Control) -> bool:
 # ---------------------------------------------------------
 
 func _fade_main_editor(root: Node, opacity: float) -> void:
-	if not _is_target_enabled("main_editor"):
-		return
+	if _is_target_enabled("top_bar"):
+		_fade_top_toolbar(root, opacity)
+		_fade_top_strips(root, opacity)
 
-	_fade_top_toolbar(root, opacity)
-	_fade_top_strips(root, opacity)
-	_fade_game_view(root, opacity)
+	if _is_target_enabled("game_view"):
+		_fade_view_backdrops(root, opacity)
+		_fade_game_view(root, opacity)
 
 
 func _fade_top_toolbar(root: Node, opacity: float) -> void:
 	# The main screens build their top toolbar from EditorToolbarGroup controls
-	# (theme variation "PanelContainerButtonGroup"). The dark strip behind the
-	# toolbar is painted by one of the containers above the screen, and which
-	# one depends on the editor theme, so fade the whole chain up to the editor
-	# root instead of guessing who owns it.
+	# (theme variation "PanelContainerButtonGroup"); the dark strip behind it is
+	# painted by another container, which _fade_view_backdrops and
+	# _fade_top_strips walk to instead of guessing who owns it.
 	for control in _collect_controls(root):
-		var variation := str(control.theme_type_variation)
-		var control_class := control.get_class()
-
-		if variation == "PanelContainerButtonGroup":
+		if str(control.theme_type_variation) == "PanelContainerButtonGroup":
 			_fade_styleboxes(control, [&"panel"], opacity)
 
-		if (
+
+# The editor viewports keep a backdrop panel of their own. It follows the
+# Game view setting, while the toolbar strip above it follows the top bar.
+func _fade_view_backdrops(root: Node, opacity: float) -> void:
+	var fade_toolbar := _is_target_enabled("top_bar")
+
+	for control in _collect_controls(root):
+		var control_class := control.get_class()
+
+		if not (
 			control_class == "Node3DEditor"
 			or control_class == "CanvasItemEditor"
 			or control_class == "GameView"
 		):
-			_fade_styleboxes(control, [&"panel"], opacity)
+			continue
+
+		_fade_styleboxes(control, [&"panel"], opacity)
+
+		if fade_toolbar:
 			_fade_toolbar_ancestors(control, opacity)
 			_fade_toolbar_row(control, opacity)
-			_log_toolbar_chain(control)
+
+		_log_toolbar_chain(control)
 
 
 # The scene tab strip (and the menu bar row under it) paint their own
@@ -1850,7 +2327,7 @@ func _fade_toolbar_row(screen: Control, opacity: float) -> void:
 # wallpaper show through the letterbox area and around the game window.
 
 func _fade_game_view(root: Node, opacity: float) -> void:
-	if not _is_target_enabled("main_editor"):
+	if not _is_target_enabled("game_view"):
 		return
 
 	var game_panels: Array[Control] = []
