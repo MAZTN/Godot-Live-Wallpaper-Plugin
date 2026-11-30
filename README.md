@@ -4,7 +4,7 @@
 
 
 ![Godot 4.7](https://img.shields.io/badge/Godot-4.7-478cbf)
-![Version 0.5](https://img.shields.io/badge/version-0.5-orange)
+![Version 0.6](https://img.shields.io/badge/version-0.6-orange)
 ![MIT License](https://img.shields.io/badge/license-MIT-green)
 
 A cozy little editor plugin that puts a wallpaper behind the Godot editor (a still image, a sprite sheet, or a shader) and makes the panels see-through so you can actually look at it while you work.
